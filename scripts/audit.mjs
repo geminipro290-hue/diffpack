@@ -1,0 +1,134 @@
+// Local diagnostic, not a CI gate. All data is synthetic and disposable.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const cli = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
+const base = mkdtempSync(join(tmpdir(), "diffpack-audit-"));
+const env = {
+  ...process.env,
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_CONFIG_GLOBAL: join(base, "empty.gitconfig"),
+};
+for (const k of Object.keys(env))
+  if (k.startsWith("GIT_") && !["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"].includes(k))
+    delete env[k];
+
+function write(dir, path, text) {
+  const dest = join(dir, path);
+  mkdirSync(dirname(dest), { recursive: true });
+  writeFileSync(dest, text);
+  return dest;
+}
+function run(root, ...args) {
+  return execFileSync(process.execPath, [cli, root, ...args], { cwd: base, encoding: "utf8", env });
+}
+function report(label, observed) {
+  console.log(observed ? "[REVIEW]" : "[CLEAR]", label);
+}
+function checks() {
+  const root = join(base, "example");
+  mkdirSync(root);
+  function git(...args) {
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Fixture",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "core.autocrlf=false",
+        ...args,
+      ],
+      { cwd: root, env, stdio: "pipe" },
+    );
+  }
+  git("init", "-q");
+  write(root, ".gitignore", "ignored.txt\n");
+  write(root, "ignored.txt", "IGNORED_MARKER");
+  write(root, ".env", "DEMO=ENV_MARKER\n");
+  write(root, "src/normal.ts", "// OLD_MARKER\n");
+  git("add", ".gitignore", "src/normal.ts");
+  git("commit", "-qm", "synthetic test");
+  write(root, "src/normal.ts", "// NEW_MARKER\n");
+  const result = run(root, "--format", "json");
+  assert(!result.includes("IGNORED_MARKER"));
+  assert(result.includes("NEW_MARKER"));
+  report("Unignored .env contents included", result.includes("ENV_MARKER"));
+  const diff = run(root, "--diff", "unstaged");
+  assert(diff.includes("+// NEW_MARKER"));
+  report("Removed line present in a tracked file patch", diff.includes("-// OLD_MARKER"));
+  git("add", "-f", ".env");
+  report("Staged .env contents included", run(root, "--staged").includes("ENV_MARKER"));
+  write(root, ".gitignore", "ignored.txt\n.env\n");
+  assert(!run(root).includes("ENV_MARKER"));
+  assert(!run(root, "--staged").includes("ENV_MARKER"));
+  const dest = write(root, "disposable.md", "PREVIOUS_MARKER");
+  run(root, "--out", dest);
+  const saved = readFileSync(dest, "utf8");
+  assert(!saved.includes("PREVIOUS_MARKER"));
+  report("An unrelated existing output was replaced", saved.startsWith("# diffpack"));
+  report(
+    "A previous report under a different name can re-enter the next pack",
+    run(root).includes("# diffpack\n\n## Tree\n"),
+  );
+  const limited = join(base, "limited");
+  write(limited, "src/core/oversize.ts", "x".repeat(70000));
+  write(limited, "src/short.ts", "export const count = 1;");
+  for (const format of ["json", "markdown"]) {
+    const out = run(limited, "--budget", "150", "--format", format);
+    assert(Buffer.byteLength(out) <= 450);
+    assert(out.includes("short.ts") && out.includes("oversize.ts") && !out.includes("xxxx"));
+    if (format === "json")
+      assert.deepEqual(JSON.parse(out).summary.skipped, ["src/core/oversize.ts"]);
+  }
+  console.log("[PASS] Ignore controls, diff selection, output self-exclusion and budget checks.");
+  console.log(
+    "REVIEW describes current behavior with fake data. No repository contents were packed.",
+  );
+}
+
+function benchmark() {
+  const root = join(base, "bench");
+  for (const n of [100, 1000, 5000, 5001]) {
+    if (n === 5001) write(root, "large.txt", Buffer.alloc(32 * 1024 * 1024, 88));
+    else
+      for (let i = 0; i < n; i++) {
+        const file = write(
+          root,
+          `src/d${String(i % 20).padStart(2, "0")}/f${String(i).padStart(5, "0")}.ts`,
+          "export const x = 1;\n".repeat(50),
+        );
+        utimesSync(file, 1700000000, 1700000000);
+      }
+    const samples = [];
+    let result;
+    for (let i = 0; i < 6; i++) {
+      const start = performance.now();
+      result = run(root, "--budget", "12000", "--format", "json");
+      if (i > 0) samples.push(performance.now() - start);
+      assert(Buffer.byteLength(result) <= 36000);
+    }
+    const summary = JSON.parse(result).summary;
+    assert.equal(summary.included + summary.skippedCount, n);
+    console.log(
+      n,
+      "files | median ms",
+      samples.sort((a, b) => a - b)[2].toFixed(1),
+      "| bytes",
+      Buffer.byteLength(result),
+      "| included",
+      summary.included,
+    );
+  }
+}
+try {
+  checks();
+  if (process.argv.includes("--bench")) benchmark();
+} finally {
+  rmSync(base, { recursive: true, force: true });
+}
