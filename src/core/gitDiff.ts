@@ -3,6 +3,7 @@ import { existsSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { git, ignoredByGit } from "./git.js";
 import { isSensitivePath } from "./privacy.js";
+import { redactPatch } from "./redaction.js";
 import { excludedPath, hasBinaryControls } from "./scanner.js";
 
 export interface Change {
@@ -10,7 +11,7 @@ export interface Change {
   oldPath?: string;
   status: string;
   header: string;
-  /** Each hunk starts with its @@ range. Concatenation with header reconstructs the patch. */
+  /** Each hunk starts with its @@ range. Redacted review copies may withhold all hunks. */
   hunks: string[];
 }
 
@@ -153,6 +154,7 @@ export function readGitDiff(root: string, mode: string, exclude?: string): GitFi
     .filter(({ path, oldPath }) => !ignored.has(path) && !(oldPath && ignored.has(oldPath)))
     .map((change) => ({
       ...change,
+      ...redactPatch(change.header, change.hunks),
       mtimeMs: lstatSync(join(root, change.path), { throwIfNoEntry: false })?.mtimeMs ?? 0,
     }));
 }

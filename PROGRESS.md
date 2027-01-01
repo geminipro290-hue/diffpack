@@ -29,9 +29,19 @@ The [shared policy](src/core/privacy.ts) filters paths before directory file rea
 
 The new [regression suite](tests/privacy.test.ts) covers standalone and Git folders, ignore negations, Windows separators, mixed case, templates, safe lookalikes, skipped-path accounting, deletions, renames across directory boundaries and CLI writes. The first 11 cases failed on the Day 2 baseline. The expanded suite adds 14 cases to the original 61.
 
+The Windows run passed 72 tests and skipped three symlink cases. All 14 new privacy tests passed.
+
+## Day 4 · Content redaction
+
+The [redaction rules](src/core/redaction.ts) mask recognized values in file bodies, Git hunk headings, added and deleted lines, unchanged context and CLI diagnostics. An ambiguous private-key block or multiline assignment can withhold a whole body. See [examples and limitations](README.md#content-redaction). The JSON fields, CLI options and dependencies are unchanged.
+
+The [new tests](tests/redaction.test.ts) add 20 cases to the existing 75. Coverage includes a credential Git repeats in a section heading, separate hunks, an unchanged environment lookup, literal fallbacks, escaped quotes, exact budgets, output files and a failed command.
+
+The audit now distinguishes an ordinary deletion from a leaked value. A deleted comment must still appear. The old, new and unchanged synthetic credentials must be masked. Both Day 3 environment checks must also stay clear.
+
 ### Next task
 
-Day 4 addresses sensitive values in otherwise eligible text, including removed lines. Review packs before sharing. The [README](README.md#sensitive-paths) explains the boundaries. General file replacement and old-report re-ingestion remain on the Day 5 plan.
+Day 5 covers include and exclude rules, accidental replacement of existing output and older reports entering later packs. Until then, choose a fresh output path outside the input tree.
 
 ### Repeatable checks
 

@@ -6,12 +6,14 @@ import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { type PackOptions, pack } from "./core/packer.js";
 import { isSensitivePath } from "./core/privacy.js";
+import { redactText } from "./core/redaction.js";
 
 const help = `diffpack — Codebase context and Git diffs for AI coding agents
 
 Usage: diffpack [directory] [options]
 
-Common sensitive paths are omitted. Review other files for secrets before sharing.
+Common sensitive paths are omitted and recognized secrets are masked with [REDACTED].
+Review the output before sharing. Detection is incomplete.
 Read the current directory by default. Write the result to stdout unless --out is set.
 
 Options:
@@ -102,6 +104,6 @@ try {
   main();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`diffpack: ${message}\nRun diffpack --help for usage.`);
+  console.error(`diffpack: ${redactText(message)}\nRun diffpack --help for usage.`);
   process.exitCode = 1;
 }

@@ -51,10 +51,12 @@ function checks() {
   write(root, ".gitignore", "ignored.txt\n");
   write(root, "ignored.txt", "IGNORED_MARKER");
   write(root, ".env", "DEMO=ENV_MARKER\n");
-  write(root, "src/normal.ts", "// OLD_MARKER\n");
+  const credential = (label) => `const password = "SYNTHETIC_${label}";\n`;
+  const context = 'const apiKey = "SYNTHETIC_CONTEXT";\n';
+  write(root, "src/normal.ts", `${context}${credential("OLD")}// OLD_MARKER\n`);
   git("add", ".gitignore", "src/normal.ts");
   git("commit", "-qm", "synthetic test");
-  write(root, "src/normal.ts", "// NEW_MARKER\n");
+  write(root, "src/normal.ts", `${context}${credential("NEW")}// NEW_MARKER\n`);
   const result = run(root, "--format", "json");
   assert(!result.includes("IGNORED_MARKER"));
   assert(result.includes("NEW_MARKER"));
@@ -62,10 +64,23 @@ function checks() {
   report("Unignored .env contents included", envVisible(result));
   const diff = run(root, "--diff", "unstaged");
   assert(diff.includes("+// NEW_MARKER"));
-  report("Removed line present in a tracked file patch", diff.includes("-// OLD_MARKER"));
-  git("add", "-f", ".env");
+  assert(diff.includes("-// OLD_MARKER"), "Ordinary removed lines should remain visible.");
+  const exposed = (text) => text.includes("SYNTHETIC_");
+  report("Synthetic credential visible in source or diff", exposed(result) || exposed(diff));
+  assert(!exposed(result) && !exposed(diff), "A synthetic credential reached the output.");
+  const content = JSON.parse(result).files.find((entry) => entry.path === "src/normal.ts")?.content;
+  assert(content?.includes('const password = "[REDACTED]";'), "Source value was not masked.");
+  for (const line of [
+    ' const apiKey = "[REDACTED]";',
+    '-const password = "[REDACTED]";',
+    '+const password = "[REDACTED]";',
+  ])
+    assert(diff.includes(line), "Missing masked context, removal or addition.");
+  console.log("[PASS] Source, added, removed and context values masked. Ordinary edits retained.");
+  git("add", "-f", ".env", "src/normal.ts");
   const staged = run(root, "--staged");
   report("Staged .env contents included", envVisible(staged));
+  assert(!exposed(staged) && staged.includes("[REDACTED]"), "Staged screening failed.");
   assert(
     !envVisible(result) && !envVisible(staged),
     "Sensitive path appeared in an audit fixture.",

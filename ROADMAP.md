@@ -7,20 +7,18 @@
 | Day | Work                                                                             | Exit check                                                                                                                            |
 | --- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | 3   | Implemented shared sensitive-path filtering.                                     | Synthetic private files are absent from Markdown, JSON, tree, summary and patch metadata in every mode.                               |
-| 4   | Check ordinary source and both sides of patches for sensitive text.              | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
+| 4   | Implemented masking in source and Git review text.                               | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
 | 5   | Define include and exclude filters. Decide how to protect existing output files. | Filters cannot silently re-enable blocked paths. A mistaken destination does not destroy existing work.                               |
 | 6   | Make budget behavior clearer. Separate model counts from byte estimates.         | Boundary tests cover Unicode, numeric input, JSON escaping and unlisted paths. Large omitted changes stay visible.                    |
 | 7   | Add continuous integration on Windows and Linux.                                 | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
 
-## Day 4 in one hour
+## Day 5 in one hour
 
-- **0–10 min.** Rebuild and run the [local diagnostic](scripts/audit.mjs). Confirm both environment checks are clear. Inspect the remaining removed-line example.
-- **10–20 min.** Define a content policy for ordinary files. Use unmistakably fake values in tests. Include a safe placeholder and a false positive control.
-- **20–40 min.** Apply a common content check to ordinary text and added, removed and unchanged lines of a diff. Avoid leaking matches through diagnostics. Decide when to omit an entire patch instead of changing its meaning.
-- **40–50 min.** Check Markdown and JSON under tight budgets. Confirm byte counts reflect the final output. Ensure Day 3 path exclusions still win.
-- **50–60 min.** Run `npm run prepublishOnly` and `node scripts/audit.mjs`. Update the limitations and prepare a focused pull request. If work remains, finish the checks before merging.
-
-The removed-line diagnostic currently uses an ordinary marker. Replace it with a specific synthetic credential fixture for the next check. Normal deleted source lines should still be visible.
+- **0–10 min.** Run `npm run prepublishOnly` and `node scripts/audit.mjs`. Reproduce both output issues with temporary files. Keep the three privacy checks clear.
+- **10–20 min.** Specify repeatable include and exclude patterns, path separators and precedence. A user filter must never restore an ignored file, bypass a protected path or disable redaction.
+- **20–35 min.** Test the filters in directory and Git modes, including rename endpoints, nested paths and both formats. Keep excluded paths out of the tree and summary.
+- **35–50 min.** Protect existing outputs by default. Decide how to request intentional replacement, preserve symlink protections and prevent recognizable old reports from entering later packs. Test failures without damaging the previous file.
+- **50–60 min.** Rebuild, run the complete suite and update the diagnostic, help and README. Review the diff and prepare a pull request. Carry unfinished checks into the next session before merging.
 
 ## Weeks 2–8
 

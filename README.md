@@ -26,7 +26,7 @@ diffpack . --diff unstaged
 diffpack . --diff main --budget 6000 --out ../changes.md
 ```
 
-**Review each pack locally before sharing.** Common sensitive paths are excluded automatically. Credentials embedded in ordinary files or removed Git lines can still appear. Choose a new output file outside the input directory to avoid re-packing old reports.
+**Review each pack locally before sharing.** Diffpack skips [common sensitive paths](#sensitive-paths) and [masks recognized values](#content-redaction) in eligible text. These checks can miss secrets. Choose a new output file outside the input directory to avoid re-packing old reports.
 
 ## CLI reference
 
@@ -52,7 +52,7 @@ Directory mode includes eligible tracked and untracked files. Git repositories u
 
 The scanner prunes `.git`, `node_modules`, `dist` and `build` directories. It skips `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, common image and binary extensions, symlinks and special files. It checks UTF-8 input in 64 KiB blocks and rejects invalid sequences, NULs and binary controls. UTF-16 and other non-UTF-8 encodings can therefore be skipped.
 
-Diff mode includes only changes Git reports for the selected directory. Untracked files enter a diff once staged. The same path exclusions apply to both sides of a rename. Each change retains its Git status, patch header and complete hunks. Pure renames can have zero hunks. Binary changes, submodule changes and transitions between files and symlinks are excluded.
+Diff mode includes only changes Git reports for the selected directory. Untracked files enter a diff once staged. The same path exclusions apply to both sides of a rename. Changes retain their Git status and patch header. Recognized values are masked and some patch bodies are withheld. Pure renames can have zero hunks. Binary changes, submodule changes and transitions between files and symlinks are excluded.
 
 The CLI passes arguments directly to Git with shell execution disabled, resolves revisions to object IDs, and disables external diff and text conversion drivers. Use repositories whose local Git configuration you trust. If Git output exceeds 128 MiB, select a smaller target directory.
 
@@ -77,7 +77,34 @@ The rules deliberately omit some harmless files, including environment templates
 
 **Limits.** This is a filename policy. A differently named copy, a rename Git reports as unrelated additions and deletions, or a reference inside an eligible file can still reveal information. Directory scans use current names only. Keep project-specific exclusions in Git ignore rules. The policy does not stop you from committing files to Git.
 
-To check the policy locally after building, run `node scripts/audit.mjs` in a source checkout. The script uses disposable fixtures with synthetic markers. The two environment checks should read CLEAR. The other REVIEW lines describe separate content and output handling issues.
+## Content redaction
+
+Diffpack replaces recognized credentials with `[REDACTED]` by default. It works locally on the copy used for a report. It leaves the source file, staging area and history unchanged. Both formats and both output routes use the same rules. There is no switch to reveal matches.
+
+For example, a diff that changes a literal password and a retry limit might appear like this.
+
+```diff
+-const password = "[REDACTED]";
++const password = "[REDACTED]";
+-const retries = 2;
++const retries = 3;
+```
+
+The two placeholders do not tell you whether the original values were equal. Use the original Git diff locally if you need that information. **Treat the report as a review copy. Do not apply it as a patch.**
+
+| Input                                                                                             | What the report shows                                                                                                                                                   |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Common assignments such as `password`, `apiKey`, `client_secret`, `accessToken` and `DB_PASSWORD` | A marker replaces the recognized value. Simple quotes and surrounding code usually remain.                                                                              |
+| Basic or Bearer authorization headers, selected provider token prefixes and JWT-like text         | Recognized credentials become markers. The tool does not check whether a credential works.                                                                              |
+| A URL such as `postgres://demo:fake@localhost/db`                                                 | `postgres://[REDACTED]@localhost/db`. Hosts and database names remain visible.                                                                                          |
+| A direct reference such as `process.env.DB_PASSWORD` or a simple `${CLIENT_SECRET}` placeholder   | The reference usually remains visible. Literal fallbacks can cause the body to be withheld.                                                                             |
+| A recognized private-key boundary, block secret or ambiguous multiline assignment                 | A short notice replaces the file body. In diff mode one such hunk withholds all hunks for that file, with a notice appended to the header. Other files remain eligible. |
+
+The filter checks added, removed and unchanged Git lines, including source text Git repeats in `@@` headings. Detected values are replaced before formatting and budget accounting. Diffpack checks CLI error messages too. It never sends matches to a verification service.
+
+**Limits and false positives.** These are patterns, not a parser for every language. Harmless examples, public API keys and variables ending in `token` can be masked. Unknown formats, unlabelled or encoded values, complex escaping, split strings and fragments outside visible diff context can escape detection. For example, a partial key with neither boundary in view may be missed. Filenames, revision names and Git metadata can still be visible. Keep secrets out of those names. Use ignore rules for project-specific private files and inspect the full output locally.
+
+For a local check after building, run `node scripts/audit.mjs`. It uses temporary folders and fake data. Expect three CLEAR results and a PASS for source and Git redaction. The remaining two REVIEW lines cover output replacement and reusing older reports.
 
 ## Ranking, estimates and truncation
 
@@ -87,7 +114,7 @@ The estimator computes `ceil(UTF-8 bytes / 3)` on the final serialized document,
 
 Source extensions receive 30 points and paths under `src`, `core`, `lib`, `app`, `internal` or `packages` receive 25. Tests, fixtures and examples lose 15. Recency contributes up to 50 points using `50 / (1 + age in days)` relative to the newest candidate. Ties use modification time and then path. Missing files, including deleted paths, get a modification time of zero.
 
-The packer considers whole files or whole file patches in score order. If one is too large, it tries the next. The tree shows included paths only. The summary counts budget omissions separately from scanner exclusions. The packer reserves space for skipped names and lists additional names when space permits. If a list cannot fit, the summary gives the exact number of unlisted paths. If even the document structure and counts cannot fit, the CLI reports a minimum budget and preserves existing output.
+The packer considers whole review entries in score order. It measures their serialized size after masking. To limit speculative reads, a source file larger than both 64 KiB and the full byte budget is skipped even if masking might shrink it enough to fit. The initial binary check still reads the input stream. If one is too large, it tries the next. The tree shows included paths only. The summary counts budget omissions separately from scanner exclusions. The packer reserves space for skipped names and lists additional names when space permits. If a list cannot fit, the summary gives the exact number of unlisted paths. If even the document structure and counts cannot fit, the CLI reports a minimum budget and preserves existing output.
 
 ## JSON structure
 
@@ -107,7 +134,7 @@ A file pack has the following shape. The CLI serializes it without indentation.
 }
 ```
 
-A diff pack sets `mode` to `"diff"` and adds `diff` with the requested comparison. Each entry has `path`, `status`, `header`, `hunks` and an optional `oldPath` for a rename. Concatenate `header + hunks.join("")` to reproduce its unified patch. In both modes, `summary.skippedCount` equals `summary.skipped.length + summary.unlisted`.
+A diff pack sets `mode` to `"diff"` and adds `diff` with the requested comparison. Each entry has `path`, `status`, `header`, `hunks` and an optional `oldPath` for a rename. Concatenate `header + hunks.join("")` for its review text. A withheld patch has a notice in `header` and an empty `hunks` array. A withheld body still counts as an included entry when its notice fits. In both modes, `summary.skippedCount` equals `summary.skipped.length + summary.unlisted`.
 
 ## Development and verification
 
@@ -127,6 +154,7 @@ npm pack --dry-run
 | File                      | Purpose                                                                                      |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
 | `src/cli.ts`              | Parses arguments, validates input and routes output to stdout or a file.                     |
+| `src/core/redaction.ts`   | Masks recognized values in source and Git hunks and withholds ambiguous bodies.              |
 | `src/core/privacy.ts`     | Defines shared case-insensitive rules for sensitive paths.                                   |
 | `src/core/scanner.ts`     | Walks directories, applies ignore rules and screens text files.                              |
 | `src/core/tokenizer.ts`   | Converts UTF-8 byte counts to token estimates and budgets to bytes.                          |
@@ -135,6 +163,7 @@ npm pack --dry-run
 | `src/core/packer.ts`      | Ranks candidates, calculates serialized sizes and produces Markdown or JSON.                 |
 | `src/mcp.ts`              | Reserved MCP entry point. It reports its placeholder status on stderr and exits with code 1. |
 | `tests/fixture.ts`        | Creates and cleans up temporary folders and local Git repositories.                          |
+| `tests/redaction.test.ts` | Covers masking, safe lookalikes, Git headings, error messages and final byte limits.         |
 | `tests/privacy.test.ts`   | Tests protected paths, rename boundaries, public files and CLI output safeguards.            |
 | `tests/scanner.test.ts`   | Tests the scanner with and without a repository.                                             |
 | `tests/tokenizer.test.ts` | Checks UTF-8 counting, rounding and budget validation.                                       |
