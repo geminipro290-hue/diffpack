@@ -1,7 +1,8 @@
 import { isUtf8 } from "node:buffer";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { git, ignoredByGit } from "./git.js";
+import { isSensitivePath } from "./privacy.js";
 import { excludedPath, hasBinaryControls } from "./scanner.js";
 
 export interface Change {
@@ -33,7 +34,7 @@ function comparison(root: string, mode: string): string[] {
 
 // --raw -z -p returns a NUL-delimited list of paths followed by patches in the
 // same order. The raw names handle tabs, spaces, non-ASCII and rename pairs.
-function parseChanges(output: Buffer): Change[] {
+function parseChanges(output: Buffer, hidden: ReadonlySet<string>): Change[] {
   if (!output.length) return [];
   const boundary = output.indexOf("\0\0");
   if (boundary < 0) throw new Error("Unexpected Git diff metadata.");
@@ -62,6 +63,8 @@ function parseChanges(output: Buffer): Change[] {
     // Submodules, symlinks, images and Git-detected binary files are not text changes.
     if (
       /(?:^:| )(?:120000|160000) /.test(info) ||
+      hidden.has(from) ||
+      hidden.has(path) ||
       excludedPath(from) ||
       excludedPath(path) ||
       !isUtf8(block)
@@ -76,29 +79,73 @@ function parseChanges(output: Buffer): Change[] {
   return changes;
 }
 
+// A path-limited diff can show a rename across the boundary as just an add
+// or delete. Inspect names only at repository scope to recover the missing side.
+// Keep the patch request itself scoped to the selected directory.
+function hiddenRenamePaths(root: string, common: string[]): Set<string> {
+  const hidden = new Set<string>();
+  if (existsSync(join(root, ".git"))) return hidden;
+  const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().replace(/\n$/, "");
+  if (!prefix) return hidden;
+  const raw = git(root, [
+    ...common,
+    "--no-relative",
+    "--name-status",
+    "-z",
+    "--diff-filter=R",
+    "--",
+  ]);
+  if (!raw.length) return hidden;
+  if (!isUtf8(raw)) throw new Error("Git returned a filename that is not UTF-8.");
+  const fields = raw.toString().split("\0");
+  const pairs: [string, string][] = [];
+  for (let i = 0; i < fields.length - 1; i += 3) {
+    const from = fields[i + 1];
+    const to = fields[i + 2];
+    if (!fields[i]?.startsWith("R") || !from || !to)
+      throw new Error("Invalid Git rename metadata.");
+    if (from.startsWith(prefix) !== to.startsWith(prefix)) pairs.push([from, to]);
+  }
+  if (!pairs.length) return hidden;
+  const top = git(root, ["rev-parse", "--show-toplevel"]).toString().replace(/\n$/, "");
+  const ignored = ignoredByGit(top, pairs.flat());
+  for (const [from, to] of pairs) {
+    if (excludedPath(from) || excludedPath(to) || ignored.has(from) || ignored.has(to)) {
+      const inside = from.startsWith(prefix) ? from : to;
+      hidden.add(inside.slice(prefix.length));
+    }
+  }
+  return hidden;
+}
+
 /** Match git diff, git diff --cached, or git diff <verified commit>, scoped to root. */
 export function readGitDiff(root: string, mode: string, exclude?: string): GitFile[] {
-  const output = git(root, [
+  if (isSensitivePath(resolve(root))) return [];
+  const common = [
     "diff",
-    "--raw",
-    "-z",
-    "--patch",
-    "--relative",
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
     "--find-renames",
+    "--ignore-submodules=all",
+    ...comparison(root, mode),
+  ];
+  const hidden = hiddenRenamePaths(root, common);
+  const output = git(root, [
+    ...common,
+    "--raw",
+    "-z",
+    "--patch",
+    "--relative",
     // A file ↔ symlink change has one raw record but two patches. Exclude both.
     "--diff-filter=t",
-    "--ignore-submodules=all",
     "--unified=3",
     "--src-prefix=a/",
     "--dst-prefix=b/",
-    ...comparison(root, mode),
     "--",
     ".",
   ]);
-  const changes = parseChanges(output);
+  const changes = parseChanges(output, hidden);
   const names = changes.flatMap(({ path, oldPath }) => (oldPath ? [oldPath, path] : [path]));
   const ignored = ignoredByGit(root, names);
   if (exclude) ignored.add(exclude);

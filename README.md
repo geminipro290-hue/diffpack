@@ -13,20 +13,20 @@ npm ci
 npm run build
 node dist/cli.js --help
 node dist/cli.js src --budget 6000
-node dist/cli.js . --format json --out context.json
+node dist/cli.js . --format json --out ../context.json
 ```
 
 Use `node dist/cli.js` from the source checkout. To try the installed command names locally, run `npm link` after building. The examples below use the installed name.
 
 ```sh
 diffpack
-diffpack ./src --budget 12000 --out context.md
+diffpack ./src --budget 12000 --out ../context.md
 diffpack . --diff staged --format json
 diffpack . --diff unstaged
-diffpack . --diff main --budget 6000 --out changes.md
+diffpack . --diff main --budget 6000 --out ../changes.md
 ```
 
-Review the result before sharing it. Plaintext secrets in eligible files or in removed lines of a diff can appear in the output. The scanner does not redact credentials.
+**Review each pack locally before sharing.** Common sensitive paths are excluded automatically. Credentials embedded in ordinary files or removed Git lines can still appear. Choose a new output file outside the input directory to avoid re-packing old reports.
 
 ## CLI reference
 
@@ -44,7 +44,7 @@ Review the result before sharing it. Plaintext secrets in eligible files or in r
 | `-h`, `--help`                    | Shows usage.                                                                                                                                                    |
 | `-v`, `--version`                 | Prints the package version.                                                                                                                                     |
 
-Without `--out`, only the document goes to stdout. With `--out`, diffpack excludes that path from the pack, writes to a temporary file in the destination directory and renames it into place. It refuses symlink destinations. Errors go to stderr with exit code 1.
+Without `--out`, only the document goes to stdout. With `--out`, diffpack excludes that path from the pack, writes to a temporary file in the destination directory and renames it into place. It refuses symlink destinations and protected paths. Other existing files can be replaced. Errors go to stderr with exit code 1.
 
 ## What gets packed
 
@@ -55,6 +55,29 @@ The scanner prunes `.git`, `node_modules`, `dist` and `build` directories. It sk
 Diff mode includes only changes Git reports for the selected directory. Untracked files enter a diff once staged. The same path exclusions apply to both sides of a rename. Each change retains its Git status, patch header and complete hunks. Pure renames can have zero hunks. Binary changes, submodule changes and transitions between files and symlinks are excluded.
 
 The CLI passes arguments directly to Git with shell execution disabled, resolves revisions to object IDs, and disables external diff and text conversion drivers. Use repositories whose local Git configuration you trust. If Git output exceeds 128 MiB, select a smaller target directory.
+
+## Sensitive paths
+
+One case-insensitive rule set applies to directory packs, staged changes, unstaged changes and revision comparisons. Markdown and JSON use the same filtered input. Git ignore negations cannot re-enable protected paths.
+
+| Category                      | Examples excluded by default                                                                                                                    |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Environment files             | `.env`, `.env.production.local`, `.envrc`, `backend.env` and `.env.example`                                                                     |
+| Private directories           | `.ssh/`, `.aws/`, `.azure/`, `.kube/`, `.docker/`, `gcloud/`, `.gnupg/`, `secrets/`                                                             |
+| Keys, certificates and stores | `id_ed25519`, `id_rsa.bak`, `*.key`, `*.pem`, `*.p12`, `*.pfx`, `*.crt`, `*.jks`                                                                |
+| Provider credentials          | `serviceAccountKey.json`, `application_default_credentials.json`, `client_secret_*.json`, Firebase Admin SDK exports with a recognized filename |
+| Login and database settings   | `.npmrc`, `.netrc`, `.pgpass`, `.my.cnf`, `database.yml`, `db.config.js`, `credentials.json`, `secrets.yaml`                                    |
+| Infrastructure state          | `*.tfvars`, `*.tfvars.json`, `*.tfstate` and common backup variants                                                                             |
+
+The rules deliberately omit some harmless files, including environment templates and public certificates. A template name cannot guarantee placeholder values. Examples of eligible names outside protected folders include `env.ts`, `src/credentials.ts`, `database.schema.json` and `id_rsa.pub`.
+
+- The scanner skips protected directories before descending and rejects matching files before opening them. Selecting a folder under a protected directory yields an empty pack.
+- Git can still read and buffer local patch bytes. The parser drops matching records before decoding their hunks. If Git detects a rename, either protected endpoint excludes the pair. For subfolder comparisons the CLI also checks repository-wide rename metadata, while the patch stays scoped to the selected folder.
+- Excluded paths have no file entry, tree row or budget omission. The summary counts only eligible files that did not fit. No override flag is provided.
+
+**Limits.** This is a filename policy. A differently named copy, a rename Git reports as unrelated additions and deletions, or a reference inside an eligible file can still reveal information. Directory scans use current names only. Keep project-specific exclusions in Git ignore rules. The policy does not stop you from committing files to Git.
+
+To check the policy locally after building, run `node scripts/audit.mjs` in a source checkout. The script uses disposable fixtures with synthetic markers. The two environment checks should read CLEAR. The other REVIEW lines describe separate content and output handling issues.
 
 ## Ranking, estimates and truncation
 
@@ -104,6 +127,7 @@ npm pack --dry-run
 | File                      | Purpose                                                                                      |
 | ------------------------- | -------------------------------------------------------------------------------------------- |
 | `src/cli.ts`              | Parses arguments, validates input and routes output to stdout or a file.                     |
+| `src/core/privacy.ts`     | Defines shared case-insensitive rules for sensitive paths.                                   |
 | `src/core/scanner.ts`     | Walks directories, applies ignore rules and screens text files.                              |
 | `src/core/tokenizer.ts`   | Converts UTF-8 byte counts to token estimates and budgets to bytes.                          |
 | `src/core/git.ts`         | Runs Git with explicit argument arrays and batches ignore checks.                            |
@@ -111,6 +135,7 @@ npm pack --dry-run
 | `src/core/packer.ts`      | Ranks candidates, calculates serialized sizes and produces Markdown or JSON.                 |
 | `src/mcp.ts`              | Reserved MCP entry point. It reports its placeholder status on stderr and exits with code 1. |
 | `tests/fixture.ts`        | Creates and cleans up temporary folders and local Git repositories.                          |
+| `tests/privacy.test.ts`   | Tests protected paths, rename boundaries, public files and CLI output safeguards.            |
 | `tests/scanner.test.ts`   | Tests the scanner with and without a repository.                                             |
 | `tests/tokenizer.test.ts` | Checks UTF-8 counting, rounding and budget validation.                                       |
 | `tests/gitDiff.test.ts`   | Checks Git modes, unusual filenames, filters, hunks and invalid revisions.                   |

@@ -13,9 +13,25 @@ PR #1 merged the CLI and packing engine into main. The baseline version string i
 
 The Linux baseline passed all 61 tests. The earlier Windows run passed 58 and skipped three symlink cases. The audit adds no runtime behavior or dependencies. It reproduced private-path exposure, removed-line exposure, report re-ingestion and output replacement in synthetic fixtures. The estimated budget remained within its byte limit even when the reference tokenizer counted substantially more tokens.
 
+PR #2 merged the audit and LF line-ending policy. The Windows baseline on Node.js 26.15.1 measured median times of 621.4, 643.9, 788.1 and 821.7 ms for 100, 1,000, 5,000 and 5,001 files respectively. The last case added a 32 MiB text file. These are local reference measurements.
+
+## Day 3 · Sensitive path filtering
+
+The [shared policy](src/core/privacy.ts) filters paths before directory file reads and before creating Git change entries. It also rejects protected output destinations. No dependencies or output fields changed.
+
+| Synthetic diagnostic                            | Day 2  | Day 3  |
+| ----------------------------------------------- | ------ | ------ |
+| Unignored environment file included             | REVIEW | CLEAR  |
+| Staged environment file included                | REVIEW | CLEAR  |
+| Removed line visible in ordinary source         | REVIEW | REVIEW |
+| Unrelated existing output replaced              | REVIEW | REVIEW |
+| Previous report included under a different name | REVIEW | REVIEW |
+
+The new [regression suite](tests/privacy.test.ts) covers standalone and Git folders, ignore negations, Windows separators, mixed case, templates, safe lookalikes, skipped-path accounting, deletions, renames across directory boundaries and CLI writes. The first 11 cases failed on the Day 2 baseline. The expanded suite adds 14 cases to the original 61.
+
 ### Next task
 
-Start with the shared sensitive-path policy on a separate feature branch after this audit is merged. Keep review output local while privacy work is in progress. The next review should include before-and-after diagnostic results and a test for an ignored rename in both directions.
+Day 4 addresses sensitive values in otherwise eligible text, including removed lines. Review packs before sharing. The [README](README.md#sensitive-paths) explains the boundaries. General file replacement and old-report re-ingestion remain on the Day 5 plan.
 
 ### Repeatable checks
 

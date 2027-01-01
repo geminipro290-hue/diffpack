@@ -5,11 +5,13 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
 import { type PackOptions, pack } from "./core/packer.js";
+import { isSensitivePath } from "./core/privacy.js";
 
 const help = `diffpack — Codebase context and Git diffs for AI coding agents
 
 Usage: diffpack [directory] [options]
 
+Common sensitive paths are omitted. Review other files for secrets before sharing.
 Read the current directory by default. Write the result to stdout unless --out is set.
 
 Options:
@@ -39,6 +41,10 @@ function save(path: string, text: string) {
   } finally {
     rmSync(temp, { force: true });
   }
+}
+
+function checkOutput(path: string) {
+  if (isSensitivePath(path)) throw new Error("Refusing to write --out to a protected path.");
 }
 
 function main() {
@@ -82,7 +88,9 @@ function main() {
 
   if (values.out) {
     const output = resolve(values.out);
+    checkOutput(output);
     const canonical = join(realpathSync(dirname(output)), basename(output));
+    checkOutput(canonical);
     options.exclude = relative(root, canonical).split(sep).join("/");
     save(canonical, pack(root, options));
   } else {

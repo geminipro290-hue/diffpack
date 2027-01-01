@@ -58,12 +58,19 @@ function checks() {
   const result = run(root, "--format", "json");
   assert(!result.includes("IGNORED_MARKER"));
   assert(result.includes("NEW_MARKER"));
-  report("Unignored .env contents included", result.includes("ENV_MARKER"));
+  const envVisible = (text) => text.includes("ENV_MARKER") || text.includes(".env");
+  report("Unignored .env contents included", envVisible(result));
   const diff = run(root, "--diff", "unstaged");
   assert(diff.includes("+// NEW_MARKER"));
   report("Removed line present in a tracked file patch", diff.includes("-// OLD_MARKER"));
   git("add", "-f", ".env");
-  report("Staged .env contents included", run(root, "--staged").includes("ENV_MARKER"));
+  const staged = run(root, "--staged");
+  report("Staged .env contents included", envVisible(staged));
+  assert(
+    !envVisible(result) && !envVisible(staged),
+    "Sensitive path appeared in an audit fixture.",
+  );
+  console.log("[PASS] Environment file names and contents excluded from both packs.");
   write(root, ".gitignore", "ignored.txt\n.env\n");
   assert(!run(root).includes("ENV_MARKER"));
   assert(!run(root, "--staged").includes("ENV_MARKER"));
