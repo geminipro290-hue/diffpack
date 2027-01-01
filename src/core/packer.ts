@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Change, type GitFile, readGitDiff } from "./gitDiff.js";
+import { redactText } from "./redaction.js";
 import { type SourceFile, scanDirectory } from "./scanner.js";
 import { byteBudget, estimateTokens } from "./tokenizer.js";
 
@@ -46,7 +47,7 @@ function rank(candidates: Candidate[]): Candidate[] {
 
 function item(root: string, file: Candidate): Entry {
   if ("size" in file) {
-    return { path: file.path, content: readFileSync(join(root, file.path), "utf8") };
+    return { path: file.path, content: redactText(readFileSync(join(root, file.path), "utf8")) };
   }
   const { mtimeMs: _, ...change } = file;
   return change;
@@ -151,7 +152,9 @@ export function pack(root: string, options: PackOptions = {}): string {
       overhead(included, remaining) + remainingNames - nameBytes - (json && remaining ? 1 : 0);
     const shortList = overhead(included, 0) + Math.floor(limit / 10);
     const base = used + Math.min(fullList, shortList);
-    if (base > limit || ("size" in candidate && candidate.size > limit - base)) {
+    // Short secrets can grow and long ones can shrink. Measure the masked entry.
+    // Bound speculative reads of oversized files, even with a tiny remaining budget.
+    if (base > limit || ("size" in candidate && candidate.size > Math.max(limit, 64 * 1024))) {
       omitted.push(candidate.path);
       continue;
     }
@@ -160,6 +163,17 @@ export function pack(root: string, options: PackOptions = {}): string {
     const rowSize = json
       ? Buffer.byteLength(JSON.stringify(addition)) - 2
       : Buffer.byteLength(addition);
+    // When even the empty entry will not fit, avoid reopening or screening the file.
+    if ("size" in candidate && candidate.size > limit - base) {
+      const empty = { path: candidate.path, content: "" };
+      const minimum = json
+        ? Buffer.byteLength(JSON.stringify(empty))
+        : Buffer.byteLength(markdownEntry(empty));
+      if (base + rowSize + minimum > limit) {
+        omitted.push(candidate.path);
+        continue;
+      }
+    }
     const entry = item(root, candidate);
     const itemSize = json
       ? Buffer.byteLength(JSON.stringify(entry)) + (files.length ? 1 : 0)
