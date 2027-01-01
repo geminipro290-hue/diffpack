@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
-import { lstatSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import pkg from "../package.json" with { type: "json" };
-import { type PackOptions, pack } from "./core/packer.js";
-import { isSensitivePath } from "./core/privacy.js";
+import { checkOutput, saveReport } from "./core/output.js";
+import { type PackOptions, packWithStats } from "./core/packer.js";
 import { redactText } from "./core/redaction.js";
+import { parseLimit } from "./core/tokenizer.js";
 
 const help = `diffpack — Codebase context and Git diffs for AI coding agents
 
@@ -20,34 +20,22 @@ Options:
   --diff <mode|ref>  staged, unstaged, or a Git revision to compare with the working tree
   --staged           Alias for --diff staged
   --unstaged         Alias for --diff unstaged
-  --budget <tokens>  Maximum estimated tokens including formatting (default 12000)
+  --include <glob>   Include matches under the target (repeatable, any match)
+  --exclude <glob>   Drop matches even if included (repeatable)
+  --budget <tokens>  Estimate at 3 UTF-8 bytes per token (default 12000)
+  --max-bytes <n>    Exact UTF-8 byte cap instead of --budget
+  --stats            Show byte usage, estimate and omissions on stderr
   --format <format>  markdown (default) or json
   --out <file>       Write to a file relative to the current working directory
+  --force            Replace an existing diffpack report only with --out
   -h, --help         Show this help
   -v, --version      Print the package version
 
 Examples:
+  diffpack . --include "src/**/*.ts" --exclude "**/*.test.ts" --stats
   diffpack src --budget 6000
   diffpack --diff staged --format json
-  diffpack . --diff main --out changes.md`;
-
-// Write only after packing succeeds. A failed write leaves a previous report intact.
-function save(path: string, text: string) {
-  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
-    throw new Error("Refusing to replace a symbolic link with --out.");
-  }
-  const temp = join(dirname(path), `.diffpack-${randomUUID()}.tmp`);
-  try {
-    writeFileSync(temp, text, { flag: "wx", mode: 0o600 });
-    renameSync(temp, path);
-  } finally {
-    rmSync(temp, { force: true });
-  }
-}
-
-function checkOutput(path: string) {
-  if (isSensitivePath(path)) throw new Error("Refusing to write --out to a protected path.");
-}
+  diffpack . --diff main --out ../changes.md`;
 
 function main() {
   const { values, positionals } = parseArgs({
@@ -59,6 +47,11 @@ function main() {
       staged: { type: "boolean" },
       unstaged: { type: "boolean" },
       budget: { type: "string" },
+      "max-bytes": { type: "string" },
+      include: { type: "string", multiple: true },
+      exclude: { type: "string", multiple: true },
+      force: { type: "boolean" },
+      stats: { type: "boolean" },
       format: { type: "string" },
       out: { type: "string" },
     },
@@ -70,9 +63,7 @@ function main() {
   if (values.format !== undefined && values.format !== "json" && values.format !== "markdown") {
     throw new Error("--format must be markdown or json.");
   }
-  if (values.budget !== undefined && !/^[1-9]\d*$/.test(values.budget)) {
-    throw new Error("--budget must be a positive integer.");
-  }
+  if (values.force && !values.out) throw new Error("--force requires --out.");
   const modes = [
     values.diff,
     values.staged ? "staged" : undefined,
@@ -84,19 +75,34 @@ function main() {
   const root = realpathSync(resolve(positionals[0] ?? "."));
   if (!lstatSync(root).isDirectory()) throw new Error("The target must be a directory.");
   const options: PackOptions = {};
-  if (values.budget !== undefined) options.budget = Number(values.budget);
+  if (values.include) options.includes = values.include;
+  if (values.exclude) options.excludes = values.exclude;
+  if (values.budget !== undefined) options.budget = parseLimit(values.budget, "--budget");
+  if (values["max-bytes"] !== undefined)
+    options.maxBytes = parseLimit(values["max-bytes"], "--max-bytes");
   if (values.format !== undefined) options.format = values.format;
   if (modes[0] !== undefined) options.diff = modes[0];
 
+  let destination: string | undefined;
   if (values.out) {
     const output = resolve(values.out);
     checkOutput(output);
     const canonical = join(realpathSync(dirname(output)), basename(output));
     checkOutput(canonical);
     options.exclude = relative(root, canonical).split(sep).join("/");
-    save(canonical, pack(root, options));
-  } else {
-    process.stdout.write(pack(root, options));
+    destination = canonical;
+  }
+  const { output, stats } = packWithStats(root, options);
+  if (destination) saveReport(destination, output, values.force);
+  else process.stdout.write(output);
+  if (values.stats) {
+    const large = stats.largestSkippedPatch;
+    const note = large
+      ? ` | largest skipped patch ${JSON.stringify(redactText(large.path))} (${large.hunkBytes} hunk bytes)`
+      : "";
+    console.error(
+      `diffpack | UTF-8 bytes ${stats.bytes}/${stats.limit} | estimated tokens ${stats.estimatedTokens} (3 bytes/token, model count unknown) | included ${stats.included} | skipped ${stats.skipped} | unlisted ${stats.unlisted}${note}`,
+    );
   }
 }
 

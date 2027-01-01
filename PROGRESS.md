@@ -39,9 +39,18 @@ The [new tests](tests/redaction.test.ts) add 20 cases to the existing 75. Covera
 
 The audit now distinguishes an ordinary deletion from a leaked value. A deleted comment must still appear. The old, new and unchanged synthetic credentials must be masked. Both Day 3 environment checks must also stay clear.
 
+## Days 5 and 6 · File selection, report protection and budgets
+
+- Repeat `--include` and `--exclude` in file and Git modes. Exclusions take priority over includes, and the privacy rules still apply.
+- `--out` refuses an existing file. `--force` permits an explicit refresh of a recognized report. File scans and Git comparisons skip recognizable old reports under other names.
+- `--max-bytes` gives a direct UTF-8 ceiling. `--stats` separates actual output size from the three-byte token estimate and identifies the largest skipped patch. A model can count the same text differently.
+- Added 36 tests across three suites. The previous 95 cases remain, with the CLI replacement test updated for the deliberate behavior change. No package dependencies or JSON fields changed.
+
+The synthetic audit now clears both Day 4 output findings. The other three checks must stay clear. The test set covers staged edits when the working copy differs, a report moved within a subdirectory, small budgets and explicit refresh failures. Check [usage and limitations](README.md#creating-and-updating-reports) before sharing output.
+
 ### Next task
 
-Day 5 covers include and exclude rules, accidental replacement of existing output and older reports entering later packs. Until then, choose a fresh output path outside the input tree.
+Day 7 adds automated checks on Windows and Linux. Confirm the Windows-specific skips and exercise the CLI from a fresh checkout on each platform.
 
 ### Repeatable checks
 

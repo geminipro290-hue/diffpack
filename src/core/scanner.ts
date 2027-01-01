@@ -1,8 +1,10 @@
 import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ignore from "ignore";
+import { pathFilter } from "./filters.js";
 import { ignoredByGit } from "./git.js";
 import { isSensitivePath } from "./privacy.js";
+import { reportPrefix } from "./reports.js";
 
 export interface SourceFile {
   /** Slash-separated path, relative to the requested directory. */
@@ -37,11 +39,13 @@ function isText(path: string, buffer: Buffer): boolean {
   const fd = openSync(path, "r");
   try {
     const decoder = new TextDecoder("utf-8", { fatal: true });
+    let first = true;
     for (;;) {
       const count = readSync(fd, buffer, 0, buffer.length, null);
       if (!count) break;
-      if (hasBinaryControls(decoder.decode(buffer.subarray(0, count), { stream: true })))
-        return false;
+      const text = decoder.decode(buffer.subarray(0, count), { stream: true });
+      if ((first && reportPrefix(text)) || hasBinaryControls(text)) return false;
+      first = false;
     }
     decoder.decode();
     return true;
@@ -87,7 +91,11 @@ function ignoredInFolder(scopes: Scope[], path: string): boolean {
   return false;
 }
 
-export function scanDirectory(directory: string, exclude?: string): SourceFile[] {
+export function scanDirectory(
+  directory: string,
+  exclude?: string,
+  filter = pathFilter(),
+): SourceFile[] {
   const root = resolve(directory);
   if (isSensitivePath(root)) return [];
   const useGit = hasRepository(root);
@@ -122,6 +130,7 @@ export function scanDirectory(directory: string, exclude?: string): SourceFile[]
         )
           continue;
         const path = entry.isDirectory() ? `${name}/` : name;
+        if (entry.isDirectory() ? filter.excluded(path) : !filter.accepts(name)) continue;
         if (!useGit && ignoredInFolder(scopes, path)) continue;
         entries.push({ path, scopes, directory: entry.isDirectory() });
       }

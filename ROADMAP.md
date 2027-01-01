@@ -4,21 +4,21 @@
 
 ## Week 1 milestones
 
-| Day | Work                                                                             | Exit check                                                                                                                            |
-| --- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 3   | Implemented shared sensitive-path filtering.                                     | Synthetic private files are absent from Markdown, JSON, tree, summary and patch metadata in every mode.                               |
-| 4   | Implemented masking in source and Git review text.                               | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
-| 5   | Define include and exclude filters. Decide how to protect existing output files. | Filters cannot silently re-enable blocked paths. A mistaken destination does not destroy existing work.                               |
-| 6   | Make budget behavior clearer. Separate model counts from byte estimates.         | Boundary tests cover Unicode, numeric input, JSON escaping and unlisted paths. Large omitted changes stay visible.                    |
-| 7   | Add continuous integration on Windows and Linux.                                 | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
+| Day | Work                                                                  | Exit check                                                                                                                            |
+| --- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 3   | Implemented shared sensitive-path filtering.                          | Synthetic private files are absent from Markdown, JSON, tree, summary and patch metadata in every mode.                               |
+| 4   | Implemented masking in source and Git review text.                    | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
+| 5   | Implemented filters, protected writes and recognition of old reports. | Filters cannot silently re-enable blocked paths. A mistaken destination does not destroy existing work.                               |
+| 6   | Implemented exact byte caps and separate estimated-token diagnostics. | Boundary tests cover Unicode, numeric input, JSON escaping and unlisted paths. Large omitted changes stay visible.                    |
+| 7   | Add continuous integration on Windows and Linux.                      | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
 
-## Day 5 in one hour
+## Day 7 in one hour
 
-- **0–10 min.** Run `npm run prepublishOnly` and `node scripts/audit.mjs`. Reproduce both output issues with temporary files. Keep the three privacy checks clear.
-- **10–20 min.** Specify repeatable include and exclude patterns, path separators and precedence. A user filter must never restore an ignored file, bypass a protected path or disable redaction.
-- **20–35 min.** Test the filters in directory and Git modes, including rename endpoints, nested paths and both formats. Keep excluded paths out of the tree and summary.
-- **35–50 min.** Protect existing outputs by default. Decide how to request intentional replacement, preserve symlink protections and prevent recognizable old reports from entering later packs. Test failures without damaging the previous file.
-- **50–60 min.** Rebuild, run the complete suite and update the diagnostic, help and README. Review the diff and prepare a pull request. Carry unfinished checks into the next session before merging.
+- **0–10 min.** Confirm the combined Days 5 and 6 branch was merged. Run the checks in [PROGRESS.md](PROGRESS.md) locally.
+- **10–25 min.** Add GitHub Actions for Windows and Linux, starting from a clean checkout with a locked dependency install. Include a supported Node 20 development version and Node 24.
+- **25–40 min.** Run lint, type checking, build and tests. Include the local synthetic audit. Record the reason for each Windows skip.
+- **40–50 min.** Check the dry-run npm package contents and run the built CLI with a quoted filter and a tight byte limit.
+- **50–60 min.** Open a focused pull request, review the logs and fix portability issues before merging. Keep publication and registry credentials out of this workflow.
 
 ## Weeks 2–8
 

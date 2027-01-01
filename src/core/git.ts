@@ -41,8 +41,11 @@ export function git(root: string, args: string[], input?: string): Buffer {
       throw new Error("Git is required for this repository. Install Git and retry.");
     throw result.error;
   }
-  // check-ignore exits 1 when no input paths are ignored.
-  if (result.status !== 0 && !(args[0] === "check-ignore" && result.status === 1)) {
+  // Both commands use status 1 for no matches.
+  if (
+    result.status !== 0 &&
+    !((args[0] === "check-ignore" || args[0] === "grep") && result.status === 1)
+  ) {
     throw new Error(result.stderr.toString().trim() || `git ${args[0]} failed`);
   }
   return result.stdout;

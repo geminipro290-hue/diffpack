@@ -1,9 +1,11 @@
 import { isUtf8 } from "node:buffer";
 import { existsSync, lstatSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { type PathFilter, pathFilter } from "./filters.js";
 import { git, ignoredByGit } from "./git.js";
 import { isSensitivePath } from "./privacy.js";
 import { redactPatch } from "./redaction.js";
+import { reportBlobs, reportFile } from "./reports.js";
 import { excludedPath, hasBinaryControls } from "./scanner.js";
 
 export interface Change {
@@ -35,23 +37,28 @@ function comparison(root: string, mode: string): string[] {
 
 // --raw -z -p returns a NUL-delimited list of paths followed by patches in the
 // same order. The raw names handle tabs, spaces, non-ASCII and rename pairs.
-function parseChanges(output: Buffer, hidden: ReadonlySet<string>): Change[] {
+interface RawChange extends Change {
+  before: string;
+  after: string;
+}
+function parseChanges(output: Buffer, hidden: ReadonlySet<string>): RawChange[] {
   if (!output.length) return [];
   const boundary = output.indexOf("\0\0");
   if (boundary < 0) throw new Error("Unexpected Git diff metadata.");
   const raw = output.subarray(0, boundary);
   if (!isUtf8(raw)) throw new Error("Git returned a filename that is not UTF-8.");
   const fields = raw.toString().split("\0");
-  const changes: Change[] = [];
+  const changes: RawChange[] = [];
   let start = boundary + 2;
   let index = 0;
   while (index < fields.length) {
     const info = fields[index++] ?? "";
-    const status = info.split(" ").at(-1)?.[0];
+    const [, , before, after, kind] = info.split(" ");
+    const status = kind?.[0];
     const from = fields[index++];
     const renamed = status === "R" || status === "C";
     const path = renamed ? fields[index++] : from;
-    if (!info.startsWith(":") || !status || !from || !path || status === "U") {
+    if (!info.startsWith(":") || !before || !after || !status || !from || !path || status === "U") {
       throw new Error("Cannot parse this diff. Resolve unmerged paths first.");
     }
     const next = output.indexOf("\ndiff --git ", start);
@@ -74,7 +81,15 @@ function parseChanges(output: Buffer, hidden: ReadonlySet<string>): Change[] {
     const patch = block.toString();
     if (/^Binary files .* differ$/m.test(patch) || hasBinaryControls(patch)) continue;
     const [header = "", ...hunks] = patch.split(/(?=^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)/m);
-    changes.push({ path, ...(renamed ? { oldPath: from } : {}), status, header, hunks });
+    changes.push({
+      before,
+      after,
+      path,
+      ...(renamed ? { oldPath: from } : {}),
+      status,
+      header,
+      hunks,
+    });
   }
   if (start !== output.length) throw new Error("Git patch and path counts do not match.");
   return changes;
@@ -83,7 +98,7 @@ function parseChanges(output: Buffer, hidden: ReadonlySet<string>): Change[] {
 // A path-limited diff can show a rename across the boundary as just an add
 // or delete. Inspect names only at repository scope to recover the missing side.
 // Keep the patch request itself scoped to the selected directory.
-function hiddenRenamePaths(root: string, common: string[]): Set<string> {
+function hiddenRenamePaths(root: string, common: string[], filter: PathFilter): Set<string> {
   const hidden = new Set<string>();
   if (existsSync(join(root, ".git"))) return hidden;
   const prefix = git(root, ["rev-parse", "--show-prefix"]).toString().replace(/\n$/, "");
@@ -111,7 +126,14 @@ function hiddenRenamePaths(root: string, common: string[]): Set<string> {
   const top = git(root, ["rev-parse", "--show-toplevel"]).toString().replace(/\n$/, "");
   const ignored = ignoredByGit(top, pairs.flat());
   for (const [from, to] of pairs) {
-    if (excludedPath(from) || excludedPath(to) || ignored.has(from) || ignored.has(to)) {
+    if (
+      excludedPath(from) ||
+      excludedPath(to) ||
+      ignored.has(from) ||
+      ignored.has(to) ||
+      filter.excluded(from) ||
+      filter.excluded(to)
+    ) {
       const inside = from.startsWith(prefix) ? from : to;
       hidden.add(inside.slice(prefix.length));
     }
@@ -120,7 +142,12 @@ function hiddenRenamePaths(root: string, common: string[]): Set<string> {
 }
 
 /** Match git diff, git diff --cached, or git diff <verified commit>, scoped to root. */
-export function readGitDiff(root: string, mode: string, exclude?: string): GitFile[] {
+export function readGitDiff(
+  root: string,
+  mode: string,
+  exclude?: string,
+  filter = pathFilter(),
+): GitFile[] {
   if (isSensitivePath(resolve(root))) return [];
   const common = [
     "diff",
@@ -131,10 +158,11 @@ export function readGitDiff(root: string, mode: string, exclude?: string): GitFi
     "--ignore-submodules=all",
     ...comparison(root, mode),
   ];
-  const hidden = hiddenRenamePaths(root, common);
+  const hidden = hiddenRenamePaths(root, common, filter);
   const output = git(root, [
     ...common,
     "--raw",
+    "--no-abbrev",
     "-z",
     "--patch",
     "--relative",
@@ -146,13 +174,30 @@ export function readGitDiff(root: string, mode: string, exclude?: string): GitFi
     "--",
     ".",
   ]);
-  const changes = parseChanges(output, hidden);
+  const changes = parseChanges(output, hidden).filter((c) => filter.accepts(c.path, c.oldPath));
   const names = changes.flatMap(({ path, oldPath }) => (oldPath ? [oldPath, path] : [path]));
   const ignored = ignoredByGit(root, names);
   if (exclude) ignored.add(exclude);
-  return changes
-    .filter(({ path, oldPath }) => !ignored.has(path) && !(oldPath && ignored.has(oldPath)))
-    .map((change) => ({
+  const eligible = changes.filter(
+    ({ path, oldPath }) => !ignored.has(path) && !(oldPath && ignored.has(oldPath)),
+  );
+  const reports = reportBlobs(
+    root,
+    eligible.flatMap((c) => [c.before, c.after]),
+  );
+  return eligible
+    .filter(
+      ({ path, status, before, after }) =>
+        !reports.has(before) &&
+        !reports.has(after) &&
+        !(
+          mode !== "staged" &&
+          status !== "D" &&
+          /^0+$/.test(after) &&
+          reportFile(join(root, path))
+        ),
+    )
+    .map(({ before: _old, after: _new, ...change }) => ({
       ...change,
       ...redactPatch(change.header, change.hunks),
       mtimeMs: lstatSync(join(root, change.path), { throwIfNoEntry: false })?.mtimeMs ?? 0,
