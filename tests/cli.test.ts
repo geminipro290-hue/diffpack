@@ -66,10 +66,9 @@ test("without arguments the built CLI packs the current directory to stdout", ()
   expect(result.stdout).toContain("const x = 1;");
 });
 
-test("--out replaces the previous file without including it and leaves stdout empty", () => {
+test("--out creates a report, then --force updates it without self-inclusion or stdout", () => {
   const { root, write, file } = fixture(true);
   write("target/source.ts", "const n = 1;");
-  write("target/report file.json", "previous report");
   write("outside.ts", "outside");
   const args = [
     "target",
@@ -81,7 +80,7 @@ test("--out replaces the previous file without including it and leaves stdout em
     "300",
   ];
   for (let i = 0; i < 2; i++) {
-    const result = execute(root, "diffpack", ...args);
+    const result = execute(root, "diffpack", ...args, ...(i === 1 ? ["--force"] : []));
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("");
     expect(result.stderr).toBe("");
@@ -105,7 +104,7 @@ test.skipIf(process.platform === "win32")("refuses to replace a symlink output",
   const { root, write, file } = fixture();
   write("original.txt", "preserve me");
   symlinkSync(file("original.txt"), file("report.md"));
-  const result = execute(root, "diffpack", "--out", "report.md");
+  const result = execute(root, "diffpack", "--out", "report.md", "--force");
   expect(result.status).toBe(1);
   expect(readFileSync(file("original.txt"), "utf8")).toBe("preserve me");
 });

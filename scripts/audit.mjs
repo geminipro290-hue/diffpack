@@ -1,7 +1,15 @@
 // Local diagnostic, not a CI gate. All data is synthetic and disposable.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,14 +98,50 @@ function checks() {
   assert(!run(root).includes("ENV_MARKER"));
   assert(!run(root, "--staged").includes("ENV_MARKER"));
   const dest = write(root, "disposable.md", "PREVIOUS_MARKER");
-  run(root, "--out", dest);
-  const saved = readFileSync(dest, "utf8");
-  assert(!saved.includes("PREVIOUS_MARKER"));
-  report("An unrelated existing output was replaced", saved.startsWith("# diffpack"));
-  report(
-    "A previous report under a different name can re-enter the next pack",
-    run(root).includes("# diffpack\n\n## Tree\n"),
+  for (const flags of [[], ["--force"]]) {
+    const refused = spawnSync(process.execPath, [cli, root, "--out", dest, ...flags], {
+      cwd: base,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(refused.status, 1);
+    assert.equal(refused.stdout, "");
+    assert(refused.stderr.includes("--force"));
+  }
+  const replaced = readFileSync(dest, "utf8") !== "PREVIOUS_MARKER";
+  report("An unrelated existing output was replaced", replaced);
+  assert(!replaced);
+  for (const format of ["markdown", "json"]) {
+    const output = join(root, `report.${format}`);
+    const args = ["--out", output, "--format", format];
+    run(root, ...args);
+    run(root, ...args, "--force");
+    assert(!readFileSync(output, "utf8").includes(`report.${format}`));
+    renameSync(output, join(root, `archived-${format}.txt`));
+  }
+  const repeated = run(root, "--format", "json", "--include", "**").includes("archived-");
+  report("A renamed report re-entered the next pack", repeated);
+  assert(!repeated);
+  const only = run(
+    root,
+    "--include",
+    "src/**/*.ts",
+    "--include",
+    "*.md",
+    "--exclude",
+    "disposable.md",
+    "--max-bytes",
+    "900",
+    "--format",
+    "json",
   );
+  assert.deepEqual(
+    JSON.parse(only).files.map((f) => f.path),
+    ["src/normal.ts"],
+  );
+  assert(only.includes("[REDACTED]") && !exposed(only));
+  assert(Buffer.byteLength(only) <= 900);
+  console.log("[PASS] Filters, explicit replacement and renamed report checks.");
   const limited = join(base, "limited");
   write(limited, "src/core/oversize.ts", "x".repeat(70000));
   write(limited, "src/short.ts", "export const count = 1;");
@@ -109,9 +153,7 @@ function checks() {
       assert.deepEqual(JSON.parse(out).summary.skipped, ["src/core/oversize.ts"]);
   }
   console.log("[PASS] Ignore controls, diff selection, output self-exclusion and budget checks.");
-  console.log(
-    "REVIEW describes current behavior with fake data. No repository contents were packed.",
-  );
+  console.log("Checked synthetic examples only. No repository contents were packed.");
 }
 
 function benchmark() {

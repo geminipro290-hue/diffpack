@@ -21,3 +21,26 @@ export function byteBudget(tokens: number): number {
   }
   return tokens * BYTES_PER_TOKEN;
 }
+
+export const defaultBudget = 12000;
+
+export interface Limits {
+  budget?: number;
+  maxBytes?: number;
+}
+
+// Reject fractional values, scientific notation and silent Number rounding.
+export function parseLimit(value: string, flag: "--max-bytes" | "--budget"): number {
+  if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    throw new Error(`${flag} requires a positive whole number in decimal notation.`);
+  }
+  return Number(value);
+}
+
+export function resolveLimit({ budget, maxBytes }: Limits): number {
+  if (maxBytes === undefined) return byteBudget(budget ?? defaultBudget);
+  if (budget !== undefined) throw new Error("Choose either --budget or --max-bytes.");
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 1)
+    throw new Error("--max-bytes requires a positive safe integer.");
+  return maxBytes;
+}

@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { type FilterOptions, pathFilter } from "./filters.js";
 import { type Change, type GitFile, readGitDiff } from "./gitDiff.js";
 import { redactText } from "./redaction.js";
 import { type SourceFile, scanDirectory } from "./scanner.js";
-import { byteBudget, estimateTokens } from "./tokenizer.js";
+import { estimateTokens, type Limits, resolveLimit } from "./tokenizer.js";
 
 export type Format = "markdown" | "json";
-export interface PackOptions {
-  budget?: number;
+export interface PackOptions extends FilterOptions, Limits {
   format?: Format;
   diff?: string;
   /** Relative path to an output file inside the target, in slash notation. */
@@ -110,12 +110,15 @@ function newRows(path: string, tree: Map<string, string>): Map<string, string> {
  * envelope, not the entire growing document on each iteration. A large file
  * cannot block a later, smaller one. Reserve space for counts before path names.
  */
-export function pack(root: string, options: PackOptions = {}): string {
-  const { budget = 12_000, format = "markdown", diff, exclude } = options;
-  const limit = byteBudget(budget);
+export function packWithStats(root: string, options: PackOptions = {}) {
+  const { format = "markdown", diff, exclude } = options;
+  const limit = resolveLimit(options);
+  const filter = pathFilter(options);
   const json = format === "json";
   const candidates = rank(
-    diff === undefined ? scanDirectory(root, exclude) : readGitDiff(root, diff, exclude),
+    diff === undefined
+      ? scanDirectory(root, exclude, filter)
+      : readGitDiff(root, diff, exclude, filter),
   );
   const tree = new Map<string, string>();
   const files: Entry[] = [];
@@ -188,6 +191,23 @@ export function pack(root: string, options: PackOptions = {}): string {
     used += rowSize + itemSize;
   }
 
+  // A large omitted patch can otherwise disappear behind dozens of tiny paths.
+  // Order only the omissions, leaving file selection and tree ranking unchanged.
+  let largestSkippedPatch: { path: string; hunkBytes: number } | undefined;
+  if (diff && omitted.length) {
+    const sizes = new Map<string, number>();
+    for (const c of candidates) {
+      if ("hunks" in c)
+        sizes.set(
+          c.path,
+          c.hunks.reduce((n, h) => n + Buffer.byteLength(h), 0),
+        );
+    }
+    omitted.sort((a, b) => (sizes.get(b) ?? 0) - (sizes.get(a) ?? 0));
+    const largest = omitted[0];
+    if (largest !== undefined)
+      largestSkippedPatch = { path: largest, hunkBytes: sizes.get(largest) ?? 0 };
+  }
   const allNames = remainingNames - (json && omitted.length ? 1 : 0);
   if (used + allNames + overhead(files.length, omitted.length) <= limit) {
     for (const path of omitted) skipped.push(path);
@@ -210,10 +230,27 @@ export function pack(root: string, options: PackOptions = {}): string {
     format,
     diff,
   );
-  if (estimateTokens(output) > budget) {
-    throw new Error(
-      `--budget is too small for the ${format} structure and summary. Increase it to at least ${estimateTokens(output)}.`,
-    );
+  const bytes = Buffer.byteLength(output);
+  const estimatedTokens = estimateTokens(output);
+  if (bytes > limit) {
+    const target =
+      options.maxBytes === undefined
+        ? `--budget is too small for the ${format} structure and summary. Increase it to at least ${estimatedTokens}.`
+        : `--max-bytes is too small for the ${format} structure and summary. Increase it to at least ${bytes}.`;
+    throw new Error(target);
   }
-  return output;
+  const stats = {
+    bytes,
+    limit,
+    estimatedTokens,
+    included: files.length,
+    skipped: omitted.length,
+    unlisted: omitted.length - skipped.length,
+    ...(largestSkippedPatch ? { largestSkippedPatch } : {}),
+  };
+  return { output, stats };
+}
+
+export function pack(root: string, options: PackOptions = {}): string {
+  return packWithStats(root, options).output;
 }
