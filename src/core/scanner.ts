@@ -2,6 +2,7 @@ import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } f
 import { dirname, join, resolve } from "node:path";
 import ignore from "ignore";
 import { ignoredByGit } from "./git.js";
+import { isSensitivePath } from "./privacy.js";
 
 export interface SourceFile {
   /** Slash-separated path, relative to the requested directory. */
@@ -16,7 +17,11 @@ const nonText =
   /\.(?:apng|avif|bmp|cur|gif|heic|heif|ico|jpe?g|jfif|jxl|png|psd|svgz?|tiff?|webp|pdf|zip|gz|bz2|xz|7z|rar|jar|class|wasm|exe|dll|so|bin|o|a|woff2?|ttf|otf|mp[34]|wav|webm|mov|avi)$/i;
 
 export function excludedPath(path: string): boolean {
-  return path.split("/").some((part) => blocked.test(part) || part === "..") || nonText.test(path);
+  return (
+    isSensitivePath(path) ||
+    path.split("/").some((part) => blocked.test(part) || part === "..") ||
+    nonText.test(path)
+  );
 }
 
 export function hasBinaryControls(text: string): boolean {
@@ -84,6 +89,7 @@ function ignoredInFolder(scopes: Scope[], path: string): boolean {
 
 export function scanDirectory(directory: string, exclude?: string): SourceFile[] {
   const root = resolve(directory);
+  if (isSensitivePath(root)) return [];
   const useGit = hasRepository(root);
   const files: SourceFile[] = [];
   const buffer = Buffer.allocUnsafe(64 * 1024);
@@ -108,7 +114,12 @@ export function scanDirectory(directory: string, exclude?: string): SourceFile[]
       for (const entry of readdirSync(dir, { withFileTypes: true })) {
         if (!entry.isFile() && !entry.isDirectory()) continue;
         const name = prefix + entry.name;
-        if (name === exclude || blocked.test(entry.name) || (entry.isFile() && nonText.test(name)))
+        if (
+          name === exclude ||
+          isSensitivePath(name) ||
+          blocked.test(entry.name) ||
+          (entry.isFile() && nonText.test(name))
+        )
           continue;
         const path = entry.isDirectory() ? `${name}/` : name;
         if (!useGit && ignoredInFolder(scopes, path)) continue;

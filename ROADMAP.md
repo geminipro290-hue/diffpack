@@ -2,25 +2,25 @@
 
 **Goal.** A developer should be able to package a change for review, understand what was included and spot important omissions before sharing. This schedule assumes one hour per session. Dates and version numbers are targets.
 
-## The next five sessions
+## Week 1 milestones
 
 | Day | Work                                                                             | Exit check                                                                                                                            |
 | --- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| 3   | Share one sensitive-path policy between the directory scanner and Git parser.    | Synthetic private files are absent from Markdown, JSON, tree, summary and patch metadata in every mode.                               |
+| 3   | Implemented shared sensitive-path filtering.                                     | Synthetic private files are absent from Markdown, JSON, tree, summary and patch metadata in every mode.                               |
 | 4   | Check ordinary source and both sides of patches for sensitive text.              | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
 | 5   | Define include and exclude filters. Decide how to protect existing output files. | Filters cannot silently re-enable blocked paths. A mistaken destination does not destroy existing work.                               |
 | 6   | Make budget behavior clearer. Separate model counts from byte estimates.         | Boundary tests cover Unicode, numeric input, JSON escaping and unlisted paths. Large omitted changes stay visible.                    |
 | 7   | Add continuous integration on Windows and Linux.                                 | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
 
-## Day 3 in one hour
+## Day 4 in one hour
 
-- **0–10 min.** Rebuild and run the [audit diagnostic](scripts/audit.mjs). Explain why adding a path to Git ignore rules changes the result.
-- **10–20 min.** Write failing tests using fake values. Cover nested `.env` variants, private key files, cloud credentials and safe lookalikes. Decide explicitly how to handle templates such as `.env.example`.
-- **20–40 min.** Implement a shared path predicate. Apply it before file content is read and before creating change entries. Check both rename paths and do not list rejected names. Treat templates as potentially sensitive until content screening exists.
-- **40–50 min.** Verify directory, staged, unstaged and branch modes in both output formats. Confirm ordinary source remains visible. Check a deleted path as well as a moved one.
-- **50–60 min.** Run `npm run prepublishOnly` and `node scripts/audit.mjs`. Review the change, document remaining risks and open a focused pull request. If time runs out, finish the checks before merging.
+- **0–10 min.** Rebuild and run the [local diagnostic](scripts/audit.mjs). Confirm both environment checks are clear. Inspect the remaining removed-line example.
+- **10–20 min.** Define a content policy for ordinary files. Use unmistakably fake values in tests. Include a safe placeholder and a false positive control.
+- **20–40 min.** Apply a common content check to ordinary text and added, removed and unchanged lines of a diff. Avoid leaking matches through diagnostics. Decide when to omit an entire patch instead of changing its meaning.
+- **40–50 min.** Check Markdown and JSON under tight budgets. Confirm byte counts reflect the final output. Ensure Day 3 path exclusions still win.
+- **50–60 min.** Run `npm run prepublishOnly` and `node scripts/audit.mjs`. Update the limitations and prepare a focused pull request. If work remains, finish the checks before merging.
 
-The removed-line marker in a normal source file should still appear after a path-only change. That is the Day 4 problem. Avoid claiming that a filename filter guarantees privacy.
+The removed-line diagnostic currently uses an ordinary marker. Replace it with a specific synthetic credential fixture for the next check. Normal deleted source lines should still be visible.
 
 ## Weeks 2–8
 
