@@ -1,5 +1,7 @@
 # diffpack
 
+[![CI](https://github.com/geminipro290-hue/diffpack/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/geminipro290-hue/diffpack/actions/workflows/ci.yml)
+
 Pack a directory or a Git diff into a single Markdown or JSON document for a coding agent. The CLI ranks files, builds a tree, and fits the result into an estimated token budget or an exact UTF-8 byte limit. It works locally and needs no project configuration.
 
 ## Quick start
@@ -87,6 +89,10 @@ Diffpack checks recognizable Markdown and compact JSON headers even after a file
 Directory mode includes eligible tracked and untracked files. Git repositories use batched `git check-ignore --no-index` calls at each directory depth. These honor nested `.gitignore` files, `.git/info/exclude`, negations, parent rules and applicable Git excludes even for already tracked paths. Standalone folders use the typed `ignore` package, the only runtime dependency.
 
 The scanner prunes `.git`, `node_modules`, `dist` and `build` directories. It skips `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, common image and binary extensions, symlinks and special files. It checks UTF-8 input in 64 KiB blocks and rejects invalid sequences, NULs and binary controls. UTF-16 and other non-UTF-8 encodings can therefore be skipped.
+
+Editors and build tools can rewrite a file between the scan and the final read. For directory packs, diffpack records the file identity, size, timestamps and a SHA-256 digest of the bytes it screens. It checks selected files again while reading them for the report. If the file disappears, changes identity or no longer matches, the command stops before writing the report. Let the edit finish and rerun the command. The digest stays in memory and never appears in the output.
+
+These checks cover individual source reads. Different files can still reflect different moments in time. Git comparisons use Git's own patch output. For a consistent review across files, use a quiet working tree or stage the intended changes first.
 
 Diff mode includes only changes Git reports for the selected directory. Untracked files enter a diff once staged. The same path exclusions apply to both sides of a rename. Changes retain their Git status and patch header. Recognized values are masked and some patch bodies are withheld. Pure renames can have zero hunks. Binary changes, submodule changes and transitions between files and symlinks are excluded.
 
@@ -187,14 +193,25 @@ A diff pack sets `mode` to `"diff"` and adds `diff` with the requested compariso
 
 ```sh
 npm ci
-npm run build
-npm run lint
-npm run typecheck
-npm test
-npm pack --dry-run
+npm run prepublishOnly
+node scripts/audit.mjs
+npm run check:package
 ```
 
-`npm test` builds the CLI through `pretest` and runs Vitest. `npm run prepublishOnly` combines lint, type checking and tests without publishing. Use `npm run dev` to watch and rebuild, or `npm run format` to apply Biome formatting. The `prepack` build produces the two executables before npm collects files.
+`npm run prepublishOnly` runs lint, type checking and `npm test`. The `pretest` script builds both executables before Vitest starts. The audit uses disposable examples. The [package check](scripts/check-package.mjs) runs an npm dry run against that build and verifies the file list, command names, launch headers and CLI version. None of these commands publishes a package. Use `npm run dev` to watch and rebuild, or `npm run format` to apply Biome formatting.
+
+[CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`, on Linux and Windows with Node 20.19.x and 24.x. It also runs the CLI with `--include "core/*.ts" --max-bytes 4096` against `src` and checks the JSON file. The workflow can be started manually from the Actions tab.
+
+Four tests need permission to create a real symlink. They cover a directory cycle, an external file link, a link substituted after scanning and a linked output. Each tries to create its link and skips only if the OS denies that operation or lacks support. Run `npm test -- --reporter=verbose` for the specific reason. The staged type-change test creates a link in Git's index and runs without filesystem symlink privileges.
+
+### Timing scans and Git diffs
+
+```sh
+node scripts/audit.mjs --bench
+node scripts/audit.mjs --bench-git
+```
+
+The first command times directory packs through 5,000 small files and repeats with an extra 32 MiB file. The second measures unstaged, staged and committed edits to 100 and 1,000 files in temporary repositories. Both accept a combined `--bench --bench-git` run. Each row gives the median of five CLI runs after one warmup. File generation and Git setup happen outside the timer. Every sample checks byte limits and file counts. Compare the same workload on the same machine. CI runs the correctness checks without imposing a speed requirement.
 
 ## Project files
 
@@ -206,6 +223,7 @@ npm pack --dry-run
 | `src/core/reports.ts`     | Recognizes earlier report formats on disk and in Git objects.                                |
 | `src/core/redaction.ts`   | Masks recognized values in source and Git hunks and withholds ambiguous bodies.              |
 | `src/core/privacy.ts`     | Defines shared case-insensitive rules for sensitive paths.                                   |
+| `src/core/source.ts`      | Screens source bytes and checks for changes between the scan and the final read.             |
 | `src/core/scanner.ts`     | Walks directories, applies ignore rules and screens text files.                              |
 | `src/core/tokenizer.ts`   | Converts UTF-8 byte counts to token estimates and budgets to bytes.                          |
 | `src/core/git.ts`         | Runs Git with explicit argument arrays and batches ignore checks.                            |
@@ -218,11 +236,13 @@ npm pack --dry-run
 | `tests/output.test.ts`    | Tests guarded output, renamed reports and Git snapshots.                                     |
 | `tests/redaction.test.ts` | Covers masking, safe lookalikes, Git headings, error messages and final byte limits.         |
 | `tests/privacy.test.ts`   | Tests protected paths, rename boundaries, public files and CLI output safeguards.            |
+| `tests/source.test.ts`    | Exercises edits, replacements, removed paths and writes during a CLI read.                   |
 | `tests/scanner.test.ts`   | Tests the scanner with and without a repository.                                             |
 | `tests/tokenizer.test.ts` | Checks UTF-8 counting, rounding and budget validation.                                       |
 | `tests/gitDiff.test.ts`   | Checks Git modes, unusual filenames, filters, hunks and invalid revisions.                   |
 | `tests/packer.test.ts`    | Checks ranking, exact serialized budgets and summaries.                                      |
 | `tests/cli.test.ts`       | Runs the built executables, checks arguments and exercises stdout and file output.           |
+| `scripts/audit.mjs`       | Runs the synthetic checks and optional directory and Git timings.                            |
 | `package.json`            | Defines scripts, executable names, engine requirements and dependencies.                     |
 | `package-lock.json`       | Locks the npm dependency tree for reproducible installs.                                     |
 | `tsconfig.json`           | Enables strict NodeNext checks with Node types.                                              |

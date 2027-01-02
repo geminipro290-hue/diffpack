@@ -10,15 +10,18 @@
 | 4   | Implemented masking in source and Git review text.                    | Synthetic added, deleted and unchanged context markers are handled without printing their values. Explain false positives and limits. |
 | 5   | Implemented filters, protected writes and recognition of old reports. | Filters cannot silently re-enable blocked paths. A mistaken destination does not destroy existing work.                               |
 | 6   | Implemented exact byte caps and separate estimated-token diagnostics. | Boundary tests cover Unicode, numeric input, JSON escaping and unlisted paths. Large omitted changes stay visible.                    |
-| 7   | Add continuous integration on Windows and Linux.                      | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
+| 7   | Added Windows and Linux CI for two Node versions.                     | A clean checkout builds and runs all applicable tests. Skipped cases have a recorded reason.                                          |
 
-## Day 7 in one hour
+## Week 2 start
 
-- **0–10 min.** Confirm the combined Days 5 and 6 branch was merged. Run the checks in [PROGRESS.md](PROGRESS.md) locally.
-- **10–25 min.** Add GitHub Actions for Windows and Linux, starting from a clean checkout with a locked dependency install. Include a supported Node 20 development version and Node 24.
-- **25–40 min.** Run lint, type checking, build and tests. Include the local synthetic audit. Record the reason for each Windows skip.
-- **40–50 min.** Check the dry-run npm package contents and run the built CLI with a quoted filter and a tight byte limit.
-- **50–60 min.** Open a focused pull request, review the logs and fix portability issues before merging. Keep publication and registry credentials out of this workflow.
+Day 8 checks that directory packs use the bytes the scanner examined. Symlink tests now run wherever permissions allow. The [first separate Git and directory timings](PROGRESS.md#local-measurements) give a baseline for the next change.
+
+### Day 9 in one hour
+
+- **0–10 min.** Review the four CI results and check any link-test skips in the logs.
+- **10–25 min.** Repeat `node scripts/audit.mjs --bench-git`. Count the Git commands used for each comparison.
+- **25–45 min.** Measure how much time goes into identifying previous reports. Compare an unchanged run with one small optimization.
+- **45–60 min.** Check ignored files, reports renamed in Git, staged changes and the output cap. Keep a change only if the improvement is repeatable and these checks still pass.
 
 ## Weeks 2–8
 

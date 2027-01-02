@@ -1,7 +1,6 @@
-import { symlinkSync } from "node:fs";
 import { expect, test } from "vitest";
 import { scanDirectory } from "../src/core/scanner.js";
-import { fixture } from "./fixture.js";
+import { fixture, testLink } from "./fixture.js";
 
 const paths = (root: string) => scanDirectory(root).map((entry) => entry.path);
 
@@ -99,18 +98,21 @@ test("detects binary controls, invalid UTF-8, late NULs and incomplete multibyte
   expect(paths(root)).toEqual(["empty", "normal", "unicode.ts"]);
 });
 
-test.skipIf(process.platform === "win32")(
-  "does not follow symlink cycles or external file links",
-  () => {
-    const { root, file, write } = fixture();
-    const outside = fixture();
-    outside.write("private.txt");
-    write("normal.ts");
-    symlinkSync(root, file("loop"));
-    symlinkSync(outside.file("private.txt"), file("external.ts"));
-    expect(paths(root)).toEqual(["normal.ts"]);
-  },
-);
+test("does not follow a directory symlink cycle", (context) => {
+  const { root, file, write } = fixture();
+  write("normal.ts");
+  testLink(context, root, file("loop"), "dir");
+  expect(paths(root)).toEqual(["normal.ts"]);
+});
+
+test("does not follow an external file symlink", (context) => {
+  const { root, file, write } = fixture();
+  const outside = fixture();
+  outside.write("private.txt");
+  write("normal.ts");
+  testLink(context, outside.file("private.txt"), file("external.ts"));
+  expect(paths(root)).toEqual(["normal.ts"]);
+});
 
 test("an explicit output file is excluded without ignoring similarly named files", () => {
   const { root, write } = fixture(true);

@@ -1,16 +1,14 @@
-import { closeSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import ignore from "ignore";
 import { pathFilter } from "./filters.js";
 import { ignoredByGit } from "./git.js";
 import { isSensitivePath } from "./privacy.js";
-import { reportPrefix } from "./reports.js";
+import { inspectSource, type SourceSnapshot } from "./source.js";
 
-export interface SourceFile {
+export interface SourceFile extends SourceSnapshot {
   /** Slash-separated path, relative to the requested directory. */
   path: string;
-  mtimeMs: number;
-  size: number;
 }
 
 const blocked =
@@ -24,41 +22,6 @@ export function excludedPath(path: string): boolean {
     path.split("/").some((part) => blocked.test(part) || part === "..") ||
     nonText.test(path)
   );
-}
-
-export function hasBinaryControls(text: string): boolean {
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 32 && code !== 9 && code !== 10 && code !== 12 && code !== 13) return true;
-  }
-  return false;
-}
-
-// Check the whole stream. A late NUL or a split UTF-8 sequence can fool a prefix-only probe.
-function isText(path: string, buffer: Buffer): boolean {
-  const fd = openSync(path, "r");
-  try {
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let first = true;
-    for (;;) {
-      const count = readSync(fd, buffer, 0, buffer.length, null);
-      if (!count) break;
-      const text = decoder.decode(buffer.subarray(0, count), { stream: true });
-      if ((first && reportPrefix(text)) || hasBinaryControls(text)) return false;
-      first = false;
-    }
-    decoder.decode();
-    return true;
-  } catch (error) {
-    if (
-      error instanceof TypeError &&
-      (error as NodeJS.ErrnoException).code === "ERR_ENCODING_INVALID_ENCODED_DATA"
-    )
-      return false;
-    throw error;
-  } finally {
-    closeSync(fd);
-  }
 }
 
 function rulesAt(path: string): string {
@@ -148,11 +111,8 @@ export function scanDirectory(
         level.push({ prefix: path, scopes });
         continue;
       }
-      const fullPath = join(root, path);
-      const stat = lstatSync(fullPath);
-      if (stat.isFile() && isText(fullPath, buffer)) {
-        files.push({ path, size: stat.size, mtimeMs: stat.mtimeMs });
-      }
+      const snapshot = inspectSource(join(root, path), buffer);
+      if (snapshot) files.push({ path, ...snapshot });
     }
   }
   return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));

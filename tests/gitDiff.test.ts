@@ -1,4 +1,4 @@
-import { existsSync, renameSync, symlinkSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { expect, test } from "vitest";
 import { readGitDiff } from "../src/core/gitDiff.js";
 import { pack } from "../src/core/packer.js";
@@ -179,20 +179,21 @@ test("fails explicitly outside a Git working tree", () => {
   expect(() => readGitDiff(fixture().root, "unstaged")).toThrow();
 });
 
-test.skipIf(process.platform === "win32")(
-  "type changes do not misalign neighboring text patches",
-  () => {
-    const { root, file, write, git, commit } = fixture(true);
-    write("a.txt", "base\n");
-    write("b.txt", "before\n");
-    commit();
-    renameSync(file("a.txt"), file("target.txt"));
-    symlinkSync("target.txt", file("a.txt"));
-    write("b.txt", "after\n");
-    git("add", "-A");
-    const changes = readGitDiff(root, "staged");
-    expect(changes.map((c) => c.path)).toEqual(["b.txt", "target.txt"]);
-    expect(changes[0]?.hunks.join("")).toContain("-before\n+after\n");
-    expect(changes[1]?.hunks.join("")).toContain("+base\n");
-  },
-);
+test("type changes do not misalign neighboring text patches", () => {
+  const { root, write, git, commit } = fixture(true);
+  write("a.txt", "base\n");
+  write("b.txt", "before\n");
+  commit();
+  write("target.txt", "base\n");
+  write("b.txt", "after\n");
+  git("add", "b.txt", "target.txt");
+  // Stage Git's symlink mode directly. This works even without OS link privileges.
+  write(".git/link-target", "target.txt");
+  const oid = git("hash-object", "-w", ".git/link-target").trim();
+  git("update-index", "--cacheinfo", `120000,${oid},a.txt`);
+  expect(git("ls-files", "--stage", "a.txt")).toMatch(/^120000 /);
+  const changes = readGitDiff(root, "staged");
+  expect(changes.map((c) => c.path)).toEqual(["b.txt", "target.txt"]);
+  expect(changes[0]?.hunks.join("")).toContain("-before\n+after\n");
+  expect(changes[1]?.hunks.join("")).toContain("+base\n");
+});

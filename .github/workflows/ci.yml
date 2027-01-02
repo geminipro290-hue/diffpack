@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["20.19.x", "24.x"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Build and test
+        run: npm test -- --reporter=verbose
+      - name: Run the synthetic audit
+        run: node scripts/audit.mjs
+      - name: Pack a filtered tree with a 4 KiB limit
+        run: node dist/cli.js src --include "core/*.ts" --max-bytes 4096 --stats --format json --out "${{ runner.temp }}/diffpack-smoke.json"
+      - name: Verify the report and preview the npm package
+        run: npm run check:package -- "${{ runner.temp }}/diffpack-smoke.json"

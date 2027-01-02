@@ -48,15 +48,37 @@ The audit now distinguishes an ordinary deletion from a leaked value. A deleted 
 
 The synthetic audit now clears both Day 4 output findings. The other three checks must stay clear. The test set covers staged edits when the working copy differs, a report moved within a subdirectory, small budgets and explicit refresh failures. Check [usage and limitations](README.md#creating-and-updating-reports) before sharing output.
 
-### Next task
+## Days 7 and 8 · CI and files that change during a scan
 
-Day 7 adds automated checks on Windows and Linux. Confirm the Windows-specific skips and exercise the CLI from a fresh checkout on each platform.
+- Added four GitHub Actions jobs covering Linux and Windows with Node 20.19.x and 24.x. Each job installs from the lockfile, checks the code, builds, runs Vitest and the audit, verifies a 4 KiB filtered pack and inspects the npm package.
+- Replaced platform-wide skips with tests that try the required symlink operation and report a reason when it is unavailable. Git's staged type change runs independently of that permission.
+- Added a check that the source bytes selected for a directory pack match the bytes screened during scanning. The CLI regression test edits the file during its second read and checks that the original report survives.
+- Added `--bench-git` to the audit. The directory and Git measurements use separate fixtures and share the same output limit.
+
+### Local measurements
+
+One Linux run used Node 24.24.0 and Git 2.56.1. Each figure is a median in milliseconds from five measured CLI processes after one warmup. All ten cases stayed under 36,000 bytes and accounted for every eligible file. Each Git fixture also contained one ignored tracked file that had to stay out of the report.
+
+| Eligible files | Directory | Unstaged | Staged | Branch |
+| -------------: | --------: | -------: | -----: | -----: |
+|            100 |     220.2 |    182.9 |  175.6 |  215.3 |
+|          1,000 |     293.3 |    451.6 |  650.0 |  678.5 |
+|          5,000 |     830.0 |        — |      — |      — |
+|          5,001 |     878.2 |        — |      — |      — |
+
+The last directory row adds one 32 MiB text file. Directory fixtures contain 50-line files. Git fixtures change one line per file in a temporary repository. The modes exercise different inputs, so use each column as a baseline for that workload.
 
 ### Repeatable checks
 
-Run from the repository root after installing dependencies. The first command builds the executable and checks the project without publishing. The second runs temporary, synthetic examples. Add `--bench` to the second command for the optional scaling test.
-
 ```cmd
+npm ci
 npm run prepublishOnly
 node scripts\audit.mjs
+npm run check:package
 ```
+
+For the optional timings, run `node scripts\audit.mjs --bench --bench-git`. See [the development notes](README.md#development-and-verification) for the reasons a link test can skip. This checkout has 142 tests across 11 suites, including four that need real symlinks.
+
+### Next task
+
+Use the Git timings to investigate the cost of checking old reports in large diffs. Keep the synthetic ignored file and the tests for renamed reports in the comparison.
