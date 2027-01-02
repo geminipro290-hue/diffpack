@@ -1,4 +1,4 @@
-// Local diagnostic, not a CI gate. All data is synthetic and disposable.
+// CI checks use disposable examples. Timing runs are optional.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
@@ -37,24 +37,26 @@ function run(root, ...args) {
 function report(label, observed) {
   console.log(observed ? "[REVIEW]" : "[CLEAR]", label);
 }
+function runGit(root, ...args) {
+  execFileSync(
+    "git",
+    [
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=test@example.invalid",
+      "-c",
+      "core.autocrlf=false",
+      ...args,
+    ],
+    { cwd: root, env, stdio: "pipe" },
+  );
+}
+
 function checks() {
   const root = join(base, "example");
   mkdirSync(root);
-  function git(...args) {
-    execFileSync(
-      "git",
-      [
-        "-c",
-        "user.name=Fixture",
-        "-c",
-        "user.email=test@example.invalid",
-        "-c",
-        "core.autocrlf=false",
-        ...args,
-      ],
-      { cwd: root, env, stdio: "pipe" },
-    );
-  }
+  const git = (...args) => runGit(root, ...args);
   git("init", "-q");
   write(root, ".gitignore", "ignored.txt\n");
   write(root, "ignored.txt", "IGNORED_MARKER");
@@ -156,6 +158,41 @@ function checks() {
   console.log("Checked synthetic examples only. No repository contents were packed.");
 }
 
+// Exclude fixture setup and the warmup from the measurement. Each sample runs
+// the real CLI in a fresh process and checks the complete output envelope.
+function measure(root, count, mode) {
+  const args = ["--budget", "12000", "--format", "json"];
+  if (mode !== "files") args.push("--diff", mode);
+  const samples = [];
+  let bytes;
+  let included;
+  for (let i = 0; i < 6; i++) {
+    const start = performance.now();
+    const result = run(root, ...args);
+    if (i > 0) samples.push(performance.now() - start);
+    bytes = Buffer.byteLength(result);
+    assert(bytes <= 36000);
+    const report = JSON.parse(result);
+    const { files, summary } = report;
+    included = summary.included;
+    assert.equal(included + summary.skippedCount, count);
+    assert.equal(files.length, included);
+    assert(included > 0);
+    assert.equal(summary.skipped.length + summary.unlisted, summary.skippedCount);
+    if (mode !== "files") {
+      assert.equal(report.diff, mode);
+      assert(!result.includes("IGNORE_MARKER"));
+      for (const change of files) {
+        assert.match(change.path, /^src\/d\d+\/f\d+\.ts$/);
+        assert(change.hunks.join("").includes("+export const value = 2;"));
+        assert(change.hunks.join("").includes("-export const value = 1;"));
+      }
+    }
+  }
+  const median = samples.sort((a, b) => a - b)[2].toFixed(1);
+  console.log(`${count} ${mode} | median ms ${median} | bytes ${bytes} | included ${included}`);
+}
+
 function benchmark() {
   const root = join(base, "bench");
   for (const n of [100, 1000, 5000, 5001]) {
@@ -169,30 +206,45 @@ function benchmark() {
         );
         utimesSync(file, 1700000000, 1700000000);
       }
-    const samples = [];
-    let result;
-    for (let i = 0; i < 6; i++) {
-      const start = performance.now();
-      result = run(root, "--budget", "12000", "--format", "json");
-      if (i > 0) samples.push(performance.now() - start);
-      assert(Buffer.byteLength(result) <= 36000);
-    }
-    const summary = JSON.parse(result).summary;
-    assert.equal(summary.included + summary.skippedCount, n);
-    console.log(
-      n,
-      "files | median ms",
-      samples.sort((a, b) => a - b)[2].toFixed(1),
-      "| bytes",
-      Buffer.byteLength(result),
-      "| included",
-      summary.included,
-    );
+    measure(root, n, "files");
   }
 }
+
+function benchmarkGit() {
+  for (const n of [100, 1000]) {
+    const root = join(base, `git-${n}`);
+    mkdirSync(root);
+    const git = (...args) => runGit(root, ...args);
+    git("init", "-q");
+    git("symbolic-ref", "HEAD", "refs/heads/main");
+    git("config", "core.autocrlf", "false");
+    write(root, ".gitignore", "ignored.ts\n");
+    function populate(value) {
+      // Distinct blobs exercise the batching used to filter old reports.
+      for (let i = 0; i < n; i++) {
+        const path = `src/d${i % 20}/f${String(i).padStart(5, "0")}.ts`;
+        const file = write(root, path, `// item ${i}\nexport const value = ${value};\n`);
+        utimesSync(file, 1700000000 + value, 1700000000 + value);
+      }
+      write(root, "ignored.ts", `// IGNORE_MARKER ${value}\n`);
+    }
+    populate(1);
+    git("add", "-f", ".gitignore", "src", "ignored.ts");
+    git("commit", "-qm", "baseline");
+    populate(2);
+    measure(root, n, "unstaged");
+    git("add", "-u");
+    measure(root, n, "staged");
+    git("switch", "-q", "-c", "changes");
+    git("commit", "-qm", "edits");
+    measure(root, n, "main");
+  }
+}
+
 try {
   checks();
   if (process.argv.includes("--bench")) benchmark();
+  if (process.argv.includes("--bench-git")) benchmarkGit();
 } finally {
   rmSync(base, { recursive: true, force: true });
 }

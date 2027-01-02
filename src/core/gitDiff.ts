@@ -6,7 +6,8 @@ import { git, ignoredByGit } from "./git.js";
 import { isSensitivePath } from "./privacy.js";
 import { redactPatch } from "./redaction.js";
 import { reportBlobs, reportFile } from "./reports.js";
-import { excludedPath, hasBinaryControls } from "./scanner.js";
+import { excludedPath } from "./scanner.js";
+import { hasBinaryControls } from "./source.js";
 
 export interface Change {
   path: string;

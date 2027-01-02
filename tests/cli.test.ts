@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { estimateTokens } from "../src/core/tokenizer.js";
-import { fixture } from "./fixture.js";
+import { fixture, testLink } from "./fixture.js";
 
 const root = new URL("../", import.meta.url);
 
@@ -100,10 +100,10 @@ test("failed packing leaves an old report untouched", () => {
   expect(readFileSync(file("report.md"), "utf8")).toBe("original");
 });
 
-test.skipIf(process.platform === "win32")("refuses to replace a symlink output", () => {
+test("refuses to replace a symlink output", (context) => {
   const { root, write, file } = fixture();
   write("original.txt", "preserve me");
-  symlinkSync(file("original.txt"), file("report.md"));
+  testLink(context, file("original.txt"), file("report.md"));
   const result = execute(root, "diffpack", "--out", "report.md", "--force");
   expect(result.status).toBe(1);
   expect(readFileSync(file("original.txt"), "utf8")).toBe("preserve me");

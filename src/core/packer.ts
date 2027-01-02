@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type FilterOptions, pathFilter } from "./filters.js";
 import { type Change, type GitFile, readGitDiff } from "./gitDiff.js";
 import { redactText } from "./redaction.js";
 import { type SourceFile, scanDirectory } from "./scanner.js";
+import { readSource } from "./source.js";
 import { estimateTokens, type Limits, resolveLimit } from "./tokenizer.js";
 
 export type Format = "markdown" | "json";
@@ -47,7 +47,7 @@ function rank(candidates: Candidate[]): Candidate[] {
 
 function item(root: string, file: Candidate): Entry {
   if ("size" in file) {
-    return { path: file.path, content: redactText(readFileSync(join(root, file.path), "utf8")) };
+    return { path: file.path, content: redactText(readSource(join(root, file.path), file)) };
   }
   const { mtimeMs: _, ...change } = file;
   return change;

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach } from "vitest";
+import { afterEach, type TestContext } from "vitest";
 
 const roots: string[] = [];
 afterEach(() => {
@@ -45,4 +45,23 @@ export function fixture(repository = false) {
     git("config", "core.excludesFile", file(".git/empty-global-excludes"));
   }
   return { root, file, write, git, commit };
+}
+
+// Try the actual operation. Windows machines with permission run the same assertions.
+export function testLink(
+  { skip }: TestContext,
+  target: string,
+  path: string,
+  type: "file" | "dir" = "file",
+) {
+  try {
+    symlinkSync(target, path, type);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code && ["EPERM", "EACCES", "ENOSYS", "ENOTSUP", "EOPNOTSUPP"].includes(code)) {
+      const reason = `${type} symlink creation unavailable on ${process.platform} (${code})`;
+      skip(reason);
+    }
+    throw error;
+  }
 }
